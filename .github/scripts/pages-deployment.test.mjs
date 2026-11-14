@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { deploymentDecision, publishedVersion, triggerRevision, workerVersion } from "./pages-deployment.mjs";
+import { fileURLToPath } from "node:url";
+import { deploymentDecision, publishedVersion, revisionVersion, triggerRevision, workerVersion } from "./pages-deployment.mjs";
 
 const oldVersion = "2026-10-08 22:23:27";
 const newVersion = "2026-11-10 23:26:46";
@@ -42,4 +44,11 @@ test("the version change baseline is before the sync or push, never the last dep
   assert.equal(triggerRevision("workflow_run", { workflow_run: { head_sha: "before-sync" } }), "before-sync");
   assert.equal(triggerRevision("push", { before: "before-push" }), "before-push");
   assert.equal(triggerRevision("schedule", {}), null);
+});
+
+test("the version baseline can be read from the actual large worker in Git history", () => {
+  const directory = fileURLToPath(new URL("../../", import.meta.url));
+  const sha = execFileSync("git", ["-C", directory, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const source = readFileSync(new URL("../../_worker.js", import.meta.url), "utf8");
+  assert.equal(revisionVersion(sha, directory), workerVersion(source));
 });

@@ -34,7 +34,12 @@ export function triggerRevision(eventName, event) {
 
 export function revisionVersion(sha, directory) {
   if (!/^[a-f0-9]{40}$/i.test(sha ?? "")) return null;
-  const git = (...args) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // The upstream worker is over 5 MB, beyond Node's default 1 MiB output buffer.
+  const git = (...args) => execFileSync("git", ["-C", directory, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 16 * 1024 * 1024,
+  });
   try {
     try {
       git("cat-file", "-e", `${sha}^{commit}`);
@@ -42,8 +47,8 @@ export function revisionVersion(sha, directory) {
       git("fetch", "--no-tags", "--depth=1", "origin", sha);
     }
     return workerVersion(git("show", `${sha}:_worker.js`));
-  } catch {
-    console.log("Could not read a baseline commit's Version; automatic deployment will be skipped.");
+  } catch (error) {
+    console.log(`Could not read a baseline commit's Version (${error.code ?? "unavailable"}); automatic deployment will be skipped.`);
     return null;
   }
 }
