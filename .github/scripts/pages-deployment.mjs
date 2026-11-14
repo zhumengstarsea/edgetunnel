@@ -79,14 +79,14 @@ export async function main() {
     throw new Error("Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository Settings > Secrets and variables > Actions.");
   }
   if (!/^[a-f0-9]{32}$/i.test(account)) throw new Error("CLOUDFLARE_ACCOUNT_ID must be the 32-character account ID.");
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/pages/projects/zhumeng`, {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/pages/projects/edgetunnel`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(30000),
   });
   const body = await response.json();
   if (!response.ok || !body.success || !body.result) {
     const details = (body.errors ?? []).map(error => `${error.code}: ${error.message}`).join("; ");
-    throw new Error(`Cannot read Pages project zhumeng (HTTP ${response.status}). Check the account ID, project name and token's Cloudflare Pages Edit permission. ${details}`);
+    throw new Error(`Cannot read Pages project edgetunnel (HTTP ${response.status}). Check the account ID, project name and token's Cloudflare Pages Edit permission. ${details}`);
   }
   const project = body.result;
   const branch = project.production_branch;
