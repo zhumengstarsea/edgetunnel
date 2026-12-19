@@ -2,6 +2,15 @@ name: Deploy Cloudflare Pages
 
 on:
   workflow_dispatch:
+    inputs:
+      backup_only:
+        description: Back up configuration without replacing the project
+        type: boolean
+        default: false
+      repair_dns:
+        description: Repair DNS for the current project without deleting it
+        type: boolean
+        default: false
   workflow_run:
     workflows: ["Upstream Sync"]
     branches: [main]
@@ -12,6 +21,7 @@ on:
       - "_worker.js"
       - "CHANGELOG"
       - ".github/workflows/deploy-pages.yml"
+      - ".github/scripts/pages-rebuild.mjs"
 
 permissions:
   contents: read
@@ -65,8 +75,32 @@ jobs:
             --exclude='/wrangler.jsonc' \
             source/ deploy/
 
-      - name: Deploy to existing Pages production environment
+      - name: Back up Pages configuration before replacement
         if: steps.project.outputs.should_deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node source/.github/scripts/pages-rebuild.mjs backup "$RUNNER_TEMP/pages-backup.enc"
+
+      - name: Persist encrypted configuration backup
+        if: steps.project.outputs.should_deploy == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pages-backup.enc
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Replace Pages project with the same name and configuration
+        id: rebuild
+        if: steps.project.outputs.should_deploy == 'true' && inputs.backup_only != true && inputs.repair_dns != true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node source/.github/scripts/pages-rebuild.mjs recreate "$RUNNER_TEMP/pages-backup.enc"
+
+      - name: Deploy to replacement Pages production environment
+        if: steps.rebuild.outcome == 'success'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -78,3 +112,24 @@ jobs:
             --project-name=edgetunnel
             --branch=${{ steps.project.outputs.branch }}
             --commit-hash=${{ steps.revision.outputs.sha }}
+
+      - name: Restore custom domains
+        if: always() && contains(fromJSON('["success", "failure"]'), steps.rebuild.outcome)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node source/.github/scripts/pages-rebuild.mjs restore-domains "$RUNNER_TEMP/pages-backup.enc"
+
+      - name: Repair DNS for the current project
+        if: inputs.repair_dns == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node source/.github/scripts/pages-rebuild.mjs repair-dns "$RUNNER_TEMP/pages-backup.enc"
+
+  cleanup:
+    needs: deploy
+    if: github.repository == 'zhumengstarsea/edgetunnel'
+    permissions:
+      actions: write
+    uses: ./.github/workflows/cleanup-success.yml

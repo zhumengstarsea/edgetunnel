@@ -59,3 +59,10 @@ jobs:
               pull_number: pr.number,
               state: 'closed',
             });
+
+  cleanup:
+    needs: check-pr
+    if: github.repository == 'zhumengstarsea/edgetunnel'
+    permissions:
+      actions: write
+    uses: ./.github/workflows/cleanup-success.yml

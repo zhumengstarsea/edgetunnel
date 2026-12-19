@@ -1,0 +1,51 @@
+name: Clean up previous successful runs
+
+on:
+  workflow_call:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Remove older successes of the calling workflow
+        # A cleanup error must not block the next deployment after a sync.
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          script: |
+            const actions = github.rest.actions;
+            const { data: current } = await actions.getWorkflowRun({
+              ...context.repo,
+              run_id: context.runId,
+            });
+
+            // Collect before deleting so pagination cannot shift under us.
+            // Listing without a status filter avoids GitHub's 1,000-result search cap.
+            const older = await github.paginate(actions.listWorkflowRuns, {
+              ...context.repo,
+              workflow_id: current.workflow_id,
+              per_page: 100,
+            }, ({ data }) => data.filter(run =>
+              run.workflow_id === current.workflow_id &&
+              run.run_number < current.run_number &&
+              run.status === 'completed' &&
+              run.conclusion === 'success'
+            ).map(run => run.id));
+
+            for (const id of older) {
+              try {
+                // A previously successful run may have been re-run since listing.
+                const { data: run } = await actions.getWorkflowRun({ ...context.repo, run_id: id });
+                if (run.status === 'completed' && run.conclusion === 'success') {
+                  await actions.deleteWorkflowRun({ ...context.repo, run_id: id });
+                  core.info(`Deleted successful run ${id}`);
+                }
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
